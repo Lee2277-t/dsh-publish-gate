@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -57,6 +58,33 @@ import {
   straySeverities,
   waitForPublished,
 } from '../lib/engine.js'
+
+// ---------------------------------------------------------------------
+// The pack layer shells out to `npm pack --dry-run`, which is the whole
+// point: npm decides what ships, not the `files` field. A machine can have
+// node and no npm, and there those specs fail on `pack === null` — which
+// reads as "your package is broken" when the truth is "npm is not
+// installed". Probe once, with the same Windows shell dance checkPack uses,
+// then skip instead of fail: green on a node-only machine, and every pack
+// spec still runs wherever npm exists.
+const HAS_NPM = (() => {
+  const isWin = process.platform === 'win32'
+  const cmd = isWin ? process.env.ComSpec || 'cmd.exe' : 'npm'
+  const args = isWin ? ['/d', '/s', '/c', 'npm --version'] : ['--version']
+  try {
+    execFileSync(cmd, args, { stdio: 'ignore', timeout: 20_000, windowsHide: true })
+    return true
+  } catch {
+    return false
+  }
+})()
+
+const NO_NPM = 'npm 不可用，跳过 pack 检查'
+
+/** A spec that needs `npm pack`: skipped, not failed, where npm is missing. */
+function npmTest(name, fn) {
+  test(name, { skip: HAS_NPM ? false : NO_NPM }, fn)
+}
 
 /** Build a minimal valid plugin. */
 function goodPlugin(dir, overrides = {}) {
@@ -520,7 +548,7 @@ function pluginWithEntry(dir, source, overrides = {}) {
 
 const ENTRY_REGISTERS = (body) => `export const name = 'good'\nexport const inject = ['tools']\nexport function apply(ctx) {\n${body}\n}\n`
 
-test('checkPack reads the real tarball, not the files field', async () => {
+npmTest('checkPack reads the real tarball, not the files field', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-pack-'))
   try {
     goodPlugin(dir)
@@ -533,7 +561,7 @@ test('checkPack reads the real tarball, not the files field', async () => {
   }
 })
 
-test('checkPack catches a tarball with no code even when package.json looks fine', async () => {
+npmTest('checkPack catches a tarball with no code even when package.json looks fine', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-pack-nolib-'))
   try {
     // npm force-includes whatever `main` points at, so a tarball that really
@@ -548,7 +576,7 @@ test('checkPack catches a tarball with no code even when package.json looks fine
   }
 })
 
-test('checkPack reports an oversize tarball and names the biggest files', async () => {
+npmTest('checkPack reports an oversize tarball and names the biggest files', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-pack-big-'))
   try {
     goodPlugin(dir, { files: ['lib', 'README.md'] })
@@ -563,7 +591,7 @@ test('checkPack reports an oversize tarball and names the biggest files', async 
   }
 })
 
-test('checkPack warns when a development directory ships', async () => {
+npmTest('checkPack warns when a development directory ships', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-pack-fixtures-'))
   try {
     goodPlugin(dir, { files: ['lib', 'README.md', 'fixtures'] })
@@ -576,7 +604,7 @@ test('checkPack warns when a development directory ships', async () => {
   }
 })
 
-test('checkPack says the dry run did not build', async () => {
+npmTest('checkPack says the dry run did not build', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-pack-build-'))
   try {
     goodPlugin(dir, { scripts: { test: 'node --test', prepack: 'npm run build' } })
@@ -781,7 +809,7 @@ test('bad-repo-url fires for the {type,url} shape too', () => {
   }
 })
 
-test('runArtifactChecks composes pack + runtime + readme, and can skip each half', async () => {
+npmTest('runArtifactChecks composes pack + runtime + readme, and can skip each half', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-artifact-'))
   try {
     goodPlugin(dir)
@@ -1030,7 +1058,7 @@ test('a shipped client bundle with no dsh.client.platform is dead weight', () =>
   }
 })
 
-test('a client bundle outside files is reported from the real tarball', async () => {
+npmTest('a client bundle outside files is reported from the real tarball', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-pack-client-'))
   try {
     goodPlugin(dir, { exports: { '.': './lib/index.js', './client': './client/index.js' }, dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } } })
@@ -1081,7 +1109,7 @@ test('"private": true is a hard stop and a foreign registry is a warning', () =>
   }
 })
 
-test('a tarball that carries a .env or a key file is an error', async () => {
+npmTest('a tarball that carries a .env or a key file is an error', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-secret-'))
   try {
     goodPlugin(dir)
@@ -1870,7 +1898,7 @@ test('tool-no-parameters: reading args with no schema leaves every argument invi
   }
 })
 
-test('pack-ships-junk: a backup copy inside a named directory ships to every consumer', async () => {
+npmTest('pack-ships-junk: a backup copy inside a named directory ships to every consumer', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-junk-'))
   try {
     goodPlugin(dir)
@@ -2186,7 +2214,7 @@ test('a finding with an unknown severity is named instead of vanishing', () => {
 // npm force-includes README and LICENSE, not the changelog: a CHANGELOG.md the
 // files field omits exists on disk, gets updated every version, and never
 // reaches the registry page.
-test('a changelog that files omits is called out', async () => {
+npmTest('a changelog that files omits is called out', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pg-cl-'))
   try {
     writeFileSync(
@@ -2564,7 +2592,7 @@ test('exports-target-missing is reported for a subpath nobody wrote', () => {
   }
 })
 
-test('pack-omits-export catches a file that exists but never ships', async () => {
+npmTest('pack-omits-export catches a file that exists but never ships', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gate-pack-export-'))
   try {
     // files names the entry, so npm packs lib/index.js and nothing else from lib/.
@@ -2616,7 +2644,7 @@ test('bin-no-shebang is a warning, and a shebang silences it', () => {
   }
 })
 
-test('npm packs a bin target even when files says otherwise', async () => {
+npmTest('npm packs a bin target even when files says otherwise', async () => {
   // npm force-includes bin, main, README, LICENSE and package.json. That is why there is
   // no pack-omits-bin rule: the tarball cannot lose a bin target, so the only real bin
   // failures are the ones checkBin looks at statically (missing file, missing shebang).

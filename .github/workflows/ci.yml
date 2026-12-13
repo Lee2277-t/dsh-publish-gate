@@ -1,0 +1,48 @@
+name: ci
+#
+# Tests only. Nothing here publishes, tags, or touches the registry: the
+# publish path is `publish_gate_ship` run by a human, and a CI run that
+# published on green would make "the tests passed" mean "a version is spent".
+#
+# Node 22 and 24: package.json declares `engines.node >= 22`, so 22 is the
+# floor this suite has to keep working on and 24 is what most people run
+# today. Node 20 is deliberately absent — testing a runtime the manifest
+# refuses only produces a red build that says nothing about the code.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # No dependency install on purpose: this package has no runtime
+      # dependencies and the suite is plain `node --test`. A pack spec that
+      # needs npm skips itself where npm is missing (HAS_NPM in
+      # test/engine.test.mjs), so the same command is green on a node-only
+      # machine and runs every pack spec on a runner that has npm.
+      - name: versions
+        run: node --version && npm --version
+      # The directory form (`node --test test/`) throws MODULE_NOT_FOUND on
+      # Node 22+ because the argument is taken as one module path, so the
+      # files are listed explicitly. A new test file has to be added here.
+      - name: test
+        run: node --test test/corpus.test.mjs test/engine.test.mjs test/integration.test.mjs test/ship.test.mjs test/update.test.mjs
